@@ -1,0 +1,75 @@
+name: Build Android App (AAB & APK)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build Android Bundle for Google Play
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+
+      - name: Setup Java JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm ci || npm install --legacy-peer-deps
+
+      - name: Build web application
+        run: npm run build:spa
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Grant execute permission for gradlew
+        run: |
+          cd android
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+          else
+            gradle wrapper
+            chmod +x gradlew
+          fi
+
+      - name: Build Android App Bundle (AAB for Google Play)
+        run: |
+          cd android
+          ./gradlew bundleRelease --stacktrace
+
+      - name: Build APK (for direct device testing)
+        run: |
+          cd android
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Upload Android App Bundle (Google Play .AAB)
+        uses: actions/upload-artifact@v4
+        with:
+          name: symptom-googleplay-release-aab
+          path: android/app/build/outputs/bundle/release/*.aab
+          retention-days: 30
+
+      - name: Upload Test APK (.APK)
+        uses: actions/upload-artifact@v4
+        with:
+          name: symptom-test-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 30

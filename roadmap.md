@@ -1,0 +1,11 @@
+# Tasks
+- [ ] Store and recover private logs across mobiles with Lovable Cloud (requires choosing an account method; current entry is local-only).
+- [ ] Save medications with an explicit Guardar button.
+- [x] Deliver scheduled mobile notifications while the app is closed (implemented natively via Capacitor LocalNotifications).
+- [x] Add symptom and intensity trend charts from actual daily logs.
+- [x] Verify complete onboarding and muscle logging flow in browser.
+- [x] Empty initial intensity with a single explicit selection.
+- [x] Click missing days from home to log that date.
+- [x] Describe discomfort, obtain AI muscle-area suggestions, review and choose intensity before saving.
+- [x] Show existing SYMPTOM logo inside app.
+- [x] Verify suggestions live and saved results in day detail; check desktop and mobile layout.
