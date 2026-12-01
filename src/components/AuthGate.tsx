@@ -38,7 +38,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     }
   }, [ready, isAuthed, isPublic, isOnboarding, profile, navigate]);
 
-  if (!ready && !isAuthed) {
+  if (!ready) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <div className="h-10 w-10 animate-pulse rounded-full bg-primary-soft" />

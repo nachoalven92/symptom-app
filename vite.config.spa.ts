@@ -12,6 +12,8 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
+      '@tanstack/react-start': path.resolve(__dirname, './src/lib/muscle-suggestions.spa.ts'),
+      '@/lib/muscle-suggestions.functions': path.resolve(__dirname, './src/lib/muscle-suggestions.spa.ts'),
       '@': path.resolve(__dirname, './src'),
     },
   },

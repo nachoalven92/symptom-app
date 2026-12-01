@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AuthGate } from "@/components/AuthGate";
 import { BottomNav } from "@/components/BottomNav";
 import { useApp } from "@/lib/app-context";
@@ -26,14 +26,28 @@ function SettingsRoute() {
 
 function Settings() {
   const { t, setLang, lang } = useI18n();
-  const { profile, updateProfile, logout } = useApp();
+  const { profile, updateProfile, logout, deleteAccount, syncStatus, syncNow } = useApp();
   const navigate = useNavigate();
   const [name, setName] = useState(profile?.name ?? "");
   const [medInput, setMedInput] = useState("");
   const [meds, setMeds] = useState(profile?.meds ?? []);
   const [pinSetup, setPinSetup] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (profile) {
+      setName(profile.name);
+      setMeds(profile.meds);
+    }
+  }, [profile]);
+
   if (!profile) return null;
+
+  const syncLabel =
+    syncStatus === "syncing"
+      ? t("s_sync_syncing")
+      : syncStatus === "synced"
+        ? t("s_sync_ok")
+        : t("s_sync_offline");
 
   const setPin = (pin: string) => {
     if (pin.length !== 4) return;
@@ -46,6 +60,25 @@ function Settings() {
     <main className="min-h-screen bg-background pb-28">
       <div className="mx-auto w-full max-w-2xl space-y-5 px-5 pt-8">
         <h1 className="text-2xl font-bold">{t("settings")}</h1>
+
+        <Section title={t("s_account")}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-base font-semibold text-foreground">{profile.email}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{syncLabel}</p>
+            </div>
+            <button
+              onClick={async () => {
+                await syncNow();
+                toast.success(t("s_sync_ok"));
+              }}
+              disabled={syncStatus === "syncing"}
+              className="rounded-xl border-2 border-primary bg-primary-soft px-4 py-2 text-sm font-semibold text-primary disabled:opacity-60"
+            >
+              {t("s_sync_now")}
+            </button>
+          </div>
+        </Section>
 
         <Section title={t("s_lang")}>
           <div className="grid grid-cols-2 gap-3">
@@ -219,9 +252,9 @@ function Settings() {
 
 
         <button
-          onClick={() => {
+          onClick={async () => {
             if (confirm(t("s_logout") + "?")) {
-              logout();
+              await logout();
               navigate({ to: "/login" });
             }
           }}
@@ -232,13 +265,9 @@ function Settings() {
         </button>
 
         <button
-          onClick={() => {
+          onClick={async () => {
             if (!confirm(t("s_delete_warn") + "\n\n" + t("s_delete_confirm") + "?")) return;
-            try {
-              localStorage.removeItem(`symptom.data:${profile.email}`);
-              localStorage.removeItem("symptom.session");
-            } catch { /* ignore */ }
-            logout();
+            await deleteAccount();
             navigate({ to: "/login" });
           }}
           className="btn-ghost-xl mx-auto"

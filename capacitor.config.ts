@@ -4,7 +4,6 @@ const config: CapacitorConfig = {
   appId: 'com.symptom.diario',
   appName: 'Symptom',
   webDir: 'dist',
-  bundledWebRuntime: false,
   android: {
     allowMixedContent: true,
     captureInput: true,
