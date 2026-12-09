@@ -36,8 +36,16 @@ function LoginPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.has("code") || window.location.hash.includes("access_token")) {
+    const hasCallback = params.has("code") || window.location.hash.includes("access_token");
+    if (hasCallback) {
       setLoading(true);
+      const timer = setTimeout(() => setLoading(false), 8000);
+      const errDesc = params.get("error_description") || params.get("error");
+      if (errDesc) {
+        toast.error(errDesc);
+        setLoading(false);
+      }
+      return () => clearTimeout(timer);
     }
     const errDesc = params.get("error_description") || params.get("error");
     if (errDesc) {
