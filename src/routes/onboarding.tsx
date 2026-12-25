@@ -7,6 +7,7 @@ import logoAsset from "@/assets/symptom-logo.png.asset.json";
 const logo = logoAsset.url;
 import type { Lang, Medication } from "@/lib/types";
 import { symptomHead } from '@/lib/route-head';
+import { requestReminderPermission } from "@/lib/reminders";
 
 export const Route = createFileRoute("/onboarding")({
   head: () => symptomHead('Bienvenida', 'Prepara tu diario SYMPTOM con tu nombre, idioma y medicamentos.'),
@@ -35,7 +36,10 @@ function Onboarding() {
   const [remTime, setRemTime] = useState("20:00");
   const [tutorial, setTutorial] = useState(0);
 
-  const finish = () => {
+  const finish = async () => {
+    if (remEnabled) {
+      await requestReminderPermission().catch(() => {});
+    }
     updateProfile({
       name: name.trim() || "",
       meds,

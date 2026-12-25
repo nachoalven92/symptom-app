@@ -179,9 +179,9 @@ function Settings() {
                   lang={lang}
                   t={t}
                   onChange={async (patch) => {
+                    if (patch.enabled) await notifyPerm(lang);
                     const next = { ...mr, ...patch };
                     updateProfile({ medReminders: next });
-                    if (patch.enabled) await notifyPerm(lang);
                   }}
                 />
               );
@@ -199,6 +199,7 @@ function Settings() {
             lang={lang}
             t={t}
             onChange={async (p) => {
+              if (p.enabled) await notifyPerm(lang);
               updateProfile({
                 reminders: {
                   ...profile.reminders,
@@ -209,7 +210,6 @@ function Settings() {
                   ...(p.everyHours && { everyHours: p.everyHours }),
                 },
               });
-              if (p.enabled) await notifyPerm(lang);
             }}
           />
         </Section>

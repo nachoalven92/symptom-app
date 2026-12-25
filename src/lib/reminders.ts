@@ -1,8 +1,12 @@
 import type { UserProfile } from "./types";
+import { isNative, requestNativeReminderPermission } from "./mobile";
 
 export type PermResult = "granted" | "denied" | "unsupported" | "iframe";
 
 export async function requestReminderPermission(): Promise<PermResult> {
+  if (isNative) {
+    return requestNativeReminderPermission();
+  }
   if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
   if (Notification.permission === "granted") return "granted";
   if (window.top !== window.self) return "iframe";

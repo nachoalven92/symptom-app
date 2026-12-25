@@ -26,7 +26,6 @@ const config: CapacitorConfig = {
     LocalNotifications: {
       smallIcon: 'ic_stat_icon',
       iconColor: '#3B82F6',
-      sound: 'beep.wav',
     },
   },
 };

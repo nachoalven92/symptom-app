@@ -26,7 +26,7 @@ import {
   syncLogToCloud,
   syncProfileToCloud,
 } from "./cloud-storage";
-import { signInWithGoogle } from "./mobile";
+import { signInWithGoogle, syncNativeReminders } from "./mobile";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "offline";
 
@@ -158,6 +158,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setData(null);
     setSessionEmail(null);
     setSyncStatus("idle");
+    await syncNativeReminders(null);
     await supabase.auth.signOut().catch(() => {});
   }, []);
 

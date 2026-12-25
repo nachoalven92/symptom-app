@@ -5,13 +5,20 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { Share } from '@capacitor/share';
 import { Filesystem, Directory } from '@capacitor/filesystem';
-import { LocalNotifications } from '@capacitor/local-notifications';
+import {
+  LocalNotifications,
+  type LocalNotificationSchema,
+  type Weekday,
+} from '@capacitor/local-notifications';
 import { supabase } from '@/integrations/supabase/client';
+import type { UserProfile } from './types';
 
 export const isNative = Capacitor.isNativePlatform();
 export const ANDROID_OAUTH_REDIRECT = 'com.symptom.diario://login-callback';
+const REMINDER_CHANNEL_ID = 'symptom-reminders';
 
 let initialized = false;
+let reminderSyncQueue: Promise<void> = Promise.resolve();
 
 /**
  * Completes an OAuth redirect URL from Android deep linking.
@@ -83,7 +90,7 @@ export async function signInWithGoogle() {
 }
 
 /**
- * Initializes mobile native features (Status Bar, Splash Screen, Back Button, OAuth Deep Links).
+ * Initializes mobile native features (Status Bar, Splash Screen, Back Button, OAuth Deep Links, Notification tap).
  */
 export function initMobileApp(onBackPress?: () => boolean) {
   if (!isNative || initialized) return;
@@ -105,7 +112,16 @@ export function initMobileApp(onBackPress?: () => boolean) {
     void handleAuthCallbackUrl(url);
   }).catch(() => {});
 
-  // 4. Android Back Button handling
+  // 4. Navigate when user taps a local notification (even after cold start)
+  LocalNotifications.addListener('localNotificationActionPerformed', (action) => {
+    const route = action.notification?.extra?.route;
+    if (typeof route === 'string' && route.startsWith('/') && window.location.pathname !== route) {
+      window.history.pushState({}, '', route);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  }).catch(() => {});
+
+  // 5. Android Back Button handling
   App.addListener('backButton', ({ canGoBack }) => {
     if (onBackPress && onBackPress()) {
       return;
@@ -118,6 +134,214 @@ export function initMobileApp(onBackPress?: () => boolean) {
       App.exitApp();
     }
   }).catch(() => {});
+}
+
+/**
+ * Requests Android notification permission (and checks exact alarm support on Android 12+).
+ */
+export async function requestNativeReminderPermission(): Promise<'granted' | 'denied'> {
+  if (!isNative) return 'denied';
+  try {
+    const current = await LocalNotifications.checkPermissions();
+    let display = current.display;
+    if (display !== 'granted') {
+      const req = await LocalNotifications.requestPermissions();
+      display = req.display;
+    }
+    if (display !== 'granted') return 'denied';
+
+    try {
+      const exact = await LocalNotifications.checkExactNotificationSetting();
+      if (exact.exact_alarm === 'prompt' || exact.exact_alarm === 'prompt-with-rationale') {
+        await LocalNotifications.changeExactNotificationSetting();
+      }
+    } catch {
+      /* Android < 12 or OEM restriction: standard allowWhileIdle scheduling still works */
+    }
+
+    return 'granted';
+  } catch {
+    return 'denied';
+  }
+}
+
+function parseTime(hhmm: string): { hour: number; minute: number } | null {
+  const parts = hhmm.split(':').map(Number);
+  if (parts.length < 2 || isNaN(parts[0]) || isNaN(parts[1])) return null;
+  const hour = Math.min(23, Math.max(0, parts[0]));
+  const minute = Math.min(59, Math.max(0, parts[1]));
+  return { hour, minute };
+}
+
+function buildScheduleEntries(params: {
+  baseId: number;
+  title: string;
+  body: string;
+  time: string;
+  days: 'all' | 'hours' | 'custom';
+  customDays?: number[];
+  everyHours?: number;
+  route: string;
+}): LocalNotificationSchema[] {
+  const parsed = parseTime(params.time);
+  if (!parsed) return [];
+  const { hour, minute } = parsed;
+
+  const base = {
+    title: params.title,
+    body: params.body,
+    channelId: REMINDER_CHANNEL_ID,
+    smallIcon: 'ic_stat_icon',
+    iconColor: '#3B82F6',
+    extra: { route: params.route },
+  };
+
+  if (params.days === 'custom') {
+    const selected = (params.customDays ?? []).filter((d) => d >= 0 && d <= 6);
+    return selected.map((jsDay, idx) => ({
+      ...base,
+      id: params.baseId + idx,
+      schedule: {
+        on: {
+          weekday: (jsDay + 1) as Weekday,
+          hour,
+          minute,
+        },
+        repeats: true,
+        allowWhileIdle: true,
+      },
+    }));
+  }
+
+  if (params.days === 'hours') {
+    const step = Math.min(24, Math.max(1, params.everyHours ?? 4));
+    const entries: LocalNotificationSchema[] = [];
+    let slotHour = hour;
+    let idx = 0;
+    while (slotHour < 24 && idx < 24) {
+      entries.push({
+        ...base,
+        id: params.baseId + idx,
+        schedule: {
+          on: {
+            hour: slotHour,
+            minute,
+          },
+          repeats: true,
+          allowWhileIdle: true,
+        },
+      });
+      slotHour += step;
+      idx++;
+    }
+    return entries;
+  }
+
+  return [
+    {
+      ...base,
+      id: params.baseId,
+      schedule: {
+        on: {
+          hour,
+          minute,
+        },
+        repeats: true,
+        allowWhileIdle: true,
+      },
+    },
+  ];
+}
+
+/**
+ * Synchronizes Android AlarmManager notifications with the user's saved profile.
+ * Works when the app is completely closed (swiped away), as long as the user has not logged out.
+ */
+export function syncNativeReminders(profile: UserProfile | null): Promise<void> {
+  if (!isNative) return Promise.resolve();
+
+  reminderSyncQueue = reminderSyncQueue
+    .then(async () => {
+      try {
+        await LocalNotifications.createChannel({
+          id: REMINDER_CHANNEL_ID,
+          name: profile?.lang === 'en' ? 'Symptom Reminders' : 'Recordatorios de Symptom',
+          description:
+            profile?.lang === 'en'
+              ? 'Daily wellbeing and medication reminders'
+              : 'Recordatorios diarios de registro y medicación',
+          importance: 4,
+          vibration: true,
+          visibility: 1,
+        }).catch(() => {});
+
+        // Cancel previous Symptom reminders (IDs 100..299) so disabled/edited alarms don't linger
+        const pending = await LocalNotifications.getPending();
+        const toCancel = pending.notifications
+          .filter((n) => n.id >= 100 && n.id < 300)
+          .map((n) => ({ id: n.id }));
+        if (toCancel.length > 0) {
+          await LocalNotifications.cancel({ notifications: toCancel });
+        }
+
+        if (!profile) return;
+
+        const r = profile.reminders;
+        const mRem = profile.medReminders;
+        const wantsAny = Boolean(r?.dailyEnabled || mRem?.enabled);
+        if (!wantsAny) return;
+
+        const perm = await LocalNotifications.checkPermissions();
+        if (perm.display !== 'granted') return;
+
+        const es = profile.lang !== 'en';
+        const notifications: LocalNotificationSchema[] = [];
+
+        if (r?.dailyEnabled && r.dailyTime) {
+          notifications.push(
+            ...buildScheduleEntries({
+              baseId: 100,
+              title: 'SYMPTOM',
+              body: es
+                ? '¿Cómo te encuentras hoy? Toca para registrar tu día.'
+                : 'How are you today? Tap to log your day.',
+              time: r.dailyTime,
+              days: r.days,
+              customDays: r.customDays,
+              everyHours: r.everyHours,
+              route: '/log',
+            })
+          );
+        }
+
+        if (mRem?.enabled && mRem.time) {
+          const medNames = profile.meds.map((x) => x.name).join(', ');
+          notifications.push(
+            ...buildScheduleEntries({
+              baseId: 200,
+              title: es ? '💊 Hora de tu medicación' : '💊 Medication time',
+              body:
+                medNames ||
+                (es ? 'Recuerda tomar tus medicamentos.' : 'Remember to take your medication.'),
+              time: mRem.time,
+              days: mRem.days,
+              customDays: mRem.customDays,
+              everyHours: mRem.everyHours,
+              route: '/',
+            })
+          );
+        }
+
+        if (notifications.length > 0) {
+          await LocalNotifications.schedule({ notifications });
+        }
+      } catch (e) {
+        console.warn('Local notifications sync error:', e);
+      }
+    })
+    .catch(() => {});
+
+  return reminderSyncQueue;
 }
 
 /**
@@ -157,49 +381,5 @@ export async function sharePdfNative(blob: Blob, filename: string, title: string
   } catch (error) {
     console.error('Error sharing PDF natively:', error);
     return false;
-  }
-}
-
-/**
- * Schedules local notifications natively for Android (works while app is closed).
- */
-export async function scheduleNativeReminder(options: {
-  id: number;
-  title: string;
-  body: string;
-  hour: number;
-  minute: number;
-}) {
-  if (!isNative) return;
-
-  try {
-    const perm = await LocalNotifications.checkPermissions();
-    if (perm.display !== 'granted') {
-      const req = await LocalNotifications.requestPermissions();
-      if (req.display !== 'granted') return;
-    }
-
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: options.id,
-          title: options.title,
-          body: options.body,
-          schedule: {
-            on: {
-              hour: options.hour,
-              minute: options.minute,
-            },
-            repeats: true,
-            allowWhileIdle: true,
-          },
-          smallIcon: 'ic_stat_icon',
-          iconColor: '#3B82F6',
-          sound: 'beep.wav',
-        },
-      ],
-    });
-  } catch (e) {
-    console.warn('Local notifications error:', e);
   }
 }
